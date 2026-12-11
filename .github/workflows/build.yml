@@ -125,7 +125,7 @@ jobs:
                  Sort-Object LastWriteTime -Descending | Select-Object -First 1
           if (-not $exe) { throw "no crypter binary produced" }
           Write-Host ("crypter: " + $exe.Name)
-          & $exe.FullName --help 2>&1 | Select-Object -First 6 | Out-Host
+          & $exe.FullName -h 2>&1 | Select-Object -First 8 | Out-Host
           "CRYPTER_EXE=$($exe.FullName)" | Add-Content $env:GITHUB_ENV
 
       - name: Build artifacts
