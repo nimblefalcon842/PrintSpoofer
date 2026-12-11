@@ -135,7 +135,7 @@ jobs:
           $bin = (Resolve-Path ..\..\..\..\payload.bin).Path
           .\Charon.exe $bin
           if (-not (Test-Path CharonArtifact.exe)) { throw "artifact generation failed" }
-          Copy-Item CharonArtifact.exe ..\..\..\..\c.exe
+          Copy-Item CharonArtifact.exe ..\..\..\..\raw.exe
 
       - name: Write surgery script
         shell: bash
@@ -143,8 +143,11 @@ jobs:
           cat > surgery.py <<'EOF'
           import pefile, os, random, sys, time
 
-          p = os.path.abspath(sys.argv[1])
-          pe = pefile.PE(p)
+          src, dst = sys.argv[1], sys.argv[2]
+          with open(src, "rb") as f:
+              raw = f.read()
+          pe = pefile.PE(data=raw)
+
           alpha = "abcdefghijklmnopqrstuvwxyz"
           for s in pe.sections:
               s.Name = ''.join(random.choice(alpha) for _ in range(8)).encode().ljust(8, b'\x00')[:8]
@@ -160,27 +163,26 @@ jobs:
           pe2.OPTIONAL_HEADER.CheckSum = pe2.generate_checksum()
           blob = pe2.write()
 
-          tmp = p + ".tmp"
-          for attempt in range(12):
+          for attempt in range(10):
               try:
-                  with open(tmp, "wb") as f:
+                  with open(dst, "wb") as f:
                       f.write(blob)
-                  os.replace(tmp, p)
-                  print("written", len(blob), "bytes on attempt", attempt)
                   break
               except OSError as ex:
                   print("attempt", attempt, "->", ex)
                   time.sleep(1)
           else:
-              sys.exit("could not replace output")
+              sys.exit("could not write " + dst)
+          print("wrote", len(blob), "bytes to", dst)
           EOF
 
       - name: Surgery
         shell: pwsh
         run: |
           python -m pip install --quiet pefile
+          Remove-Item c.exe -Force -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 2
-          python surgery.py c.exe
+          python surgery.py raw.exe c.exe
           if ($LASTEXITCODE -ne 0) { throw "surgery failed" }
           $a = (Get-Item c.exe).Length
           Write-Host "post-surgery: $a bytes"
