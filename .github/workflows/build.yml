@@ -3,17 +3,23 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
       - name: Sanity check source
         shell: bash
-        run: test -f PrintSpoofer/PrintSpoofer.cpp && echo "source present"
+        run: |
+          test -f PrintSpoofer/PrintSpoofer.cpp || { echo "source path changed"; exit 1; }
 
       - name: Mutate strings
         shell: bash
@@ -29,6 +35,7 @@ jobs:
         run: msbuild PrintSpoofer.sln /m /v:m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143
 
       - name: Brand and rename
+        shell: pwsh
         run: |
           Invoke-WebRequest https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe -OutFile rcedit.exe
           .\rcedit.exe x64\Release\PrintSpoofer.exe `
@@ -37,10 +44,29 @@ jobs:
             --set-version-string "CompanyName" "Microsoft Corporation" `
             --set-version-string "FileDescription" "Print Spooler Isolation Host" `
             --set-version-string "OriginalFilename" "PrintIsolationHost.exe"
-          Move-Item x64\Release\PrintSpoofer.exe x64\Release\PrintIsolationHost.exe
+          Move-Item -Force x64\Release\PrintSpoofer.exe x64\Release\PrintIsolationHost.exe
 
-      - uses: actions/upload-artifact@v4
+      - name: Verify output
+        shell: pwsh
+        run: |
+          $f = "x64\Release\PrintIsolationHost.exe"
+          if (-not (Test-Path $f)) { throw "build produced no binary" }
+          if ((Get-Item $f).Length -lt 40000) { throw "binary suspiciously small" }
+
+      - name: Hash
+        shell: bash
+        run: |
+          cd x64/Release
+          sha256sum PrintIsolationHost.exe > "$GITHUB_WORKSPACE/notes.txt"
+          cat "$GITHUB_WORKSPACE/notes.txt"
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
         with:
-          name: PrintIsolationHost
-          path: x64\Release\PrintIsolationHost.exe
-          if-no-files-found: error
+          tag_name: b${{ github.run_number }}
+          name: b${{ github.run_number }}
+          prerelease: true
+          make_latest: false
+          fail_on_unmatched_files: true
+          body_path: notes.txt
+          files: x64\Release\PrintIsolationHost.exe
