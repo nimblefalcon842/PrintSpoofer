@@ -1,11 +1,6 @@
 name: build
 on:
   workflow_dispatch:
-    inputs:
-      stamp:
-        description: 'random build stamp'
-        required: false
-        default: '1'
 
 permissions:
   contents: read
@@ -16,33 +11,36 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Sanity check source
+        shell: bash
+        run: test -f PrintSpoofer/PrintSpoofer.cpp && echo "source present"
+
       - name: Mutate strings
         shell: bash
         run: |
-          sed -i 's/PrintSpoofer/PrintIsolationHost/g' PrintSpoofer.c
-          sed -i 's/itm4n/Microsoft Corporation/g' PrintSpoofer.c
-          sed -i 's|\\\\\.\\pipe\\spoolss|\\\\\.\\pipe\\spoolsvc|g' PrintSpoofer.c
-          sed -i 's/\[+\]/[ ]/g; s/\[-\]/[!]/g' PrintSpoofer.c
+          mv PrintSpoofer/PrintSpoofer.h PrintSpoofer/PrintIsolationHost.h
+          sed -i 's/PrintSpoofer/PrintIsolationHost/g' PrintSpoofer/PrintSpoofer.cpp PrintSpoofer/PrintIsolationHost.h
+          sed -i 's/spoolss/spoolsvc/g' PrintSpoofer/PrintSpoofer.cpp
+          sed -i 's/itm4n/Microsoft/g' PrintSpoofer/PrintSpoofer.cpp PrintSpoofer/PrintIsolationHost.h
 
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
+      - uses: microsoft/setup-msbuild@v2
 
-      - name: Compile
-        run: cl /O2 /MT /GS- /DNDEBUG PrintSpoofer.c advapi32.lib /link /DEBUG:NONE /RELEASE /ENTRY:mainCRTStartup
+      - name: Build
+        run: msbuild PrintSpoofer.sln /m /v:m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143
 
-      - name: Brand the PE
+      - name: Brand and rename
         run: |
           Invoke-WebRequest https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe -OutFile rcedit.exe
-          .\rcedit.exe PrintSpoofer.exe `
+          .\rcedit.exe x64\Release\PrintSpoofer.exe `
             --set-file-version "10.0.19041.${{ github.run_number }}" `
             --set-product-version "10.0.19041.${{ github.run_number }}" `
             --set-version-string "CompanyName" "Microsoft Corporation" `
             --set-version-string "FileDescription" "Print Spooler Isolation Host" `
             --set-version-string "OriginalFilename" "PrintIsolationHost.exe"
+          Move-Item x64\Release\PrintSpoofer.exe x64\Release\PrintIsolationHost.exe
 
       - uses: actions/upload-artifact@v4
         with:
           name: PrintIsolationHost
-          path: PrintSpoofer.exe
+          path: x64\Release\PrintIsolationHost.exe
           if-no-files-found: error
