@@ -141,8 +141,9 @@ jobs:
         shell: bash
         run: |
           cat > surgery.py <<'EOF'
-          import pefile, os, random, sys
-          p = sys.argv[1]
+          import pefile, os, random, sys, time
+
+          p = os.path.abspath(sys.argv[1])
           pe = pefile.PE(p)
           alpha = "abcdefghijklmnopqrstuvwxyz"
           for s in pe.sections:
@@ -157,15 +158,30 @@ jobs:
 
           pe2 = pefile.PE(data=bytes(data))
           pe2.OPTIONAL_HEADER.CheckSum = pe2.generate_checksum()
-          with open(p, "wb") as f:
-              f.write(pe2.write())
+          blob = pe2.write()
+
+          tmp = p + ".tmp"
+          for attempt in range(12):
+              try:
+                  with open(tmp, "wb") as f:
+                      f.write(blob)
+                  os.replace(tmp, p)
+                  print("written", len(blob), "bytes on attempt", attempt)
+                  break
+              except OSError as ex:
+                  print("attempt", attempt, "->", ex)
+                  time.sleep(1)
+          else:
+              sys.exit("could not replace output")
           EOF
 
       - name: Surgery
         shell: pwsh
         run: |
           python -m pip install --quiet pefile
+          Start-Sleep -Seconds 2
           python surgery.py c.exe
+          if ($LASTEXITCODE -ne 0) { throw "surgery failed" }
           $a = (Get-Item c.exe).Length
           Write-Host "post-surgery: $a bytes"
           if ($a -lt 40000) { throw "surgery truncated the file" }
