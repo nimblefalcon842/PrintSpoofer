@@ -82,8 +82,19 @@ jobs:
       - name: Stage payload
         shell: pwsh
         run: |
-          Copy-Item x64\Release\PrintSpoofer.exe .\pr.exe
-          if ((Get-Item pr.exe).Length -lt 40000) { throw "payload too small" }
+          $f = "x64\Release\PrintSpoofer.exe"
+          if (-not (Test-Path $f)) { throw "build produced no binary" }
+          $a = (Get-Item $f).Length
+          Write-Host "payload: $a bytes"
+          if ($a -lt 15000) { throw "payload too small ($a)" }
+          $b = [IO.File]::ReadAllBytes($f)
+          if ($b[0] -ne 0x4D -or $b[1] -ne 0x5A) { throw "not a PE" }
+          $e = [BitConverter]::ToInt32($b, 0x3C)
+          if ($b[$e] -ne 0x50 -or $b[$e+1] -ne 0x45) { throw "no PE signature" }
+          $m = [BitConverter]::ToUInt16($b, $e + 4)
+          if ($m -ne 0x8664) { throw ("wrong arch 0x{0:X4}" -f $m) }
+          Copy-Item $f .\pr.exe
+          Write-Host "staged"
 
       - name: Get GeniCrypter
         shell: pwsh
@@ -107,7 +118,6 @@ jobs:
           MAX_DELAY_SECONDS=500
           ENCRYPTION_KEY="$k"
           "@ | Set-Content .env -Encoding ascii
-          Get-Content .env
           cargo build --release
           if (-not (Test-Path target\release\evasion.exe)) { throw "crypter build failed" }
 
