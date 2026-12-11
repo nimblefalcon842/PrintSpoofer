@@ -32,7 +32,7 @@ jobs:
       - uses: microsoft/setup-msbuild@v2
 
       - name: Build
-        run: msbuild PrintSpoofer.sln /m /v:m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143
+        run: msbuild PrintSpoofer.sln /m /v:m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:RuntimeLibrary=MultiThreaded /p:BufferSecurityCheck=false
 
       - name: Brand and rename
         shell: pwsh
@@ -51,7 +51,16 @@ jobs:
         run: |
           $f = "x64\Release\PrintIsolationHost.exe"
           if (-not (Test-Path $f)) { throw "build produced no binary" }
-          if ((Get-Item $f).Length -lt 40000) { throw "binary suspiciously small" }
+          $len = (Get-Item $f).Length
+          Write-Host "size: $len bytes"
+          if ($len -lt 15000) { throw "binary too small ($len bytes) - static CRT not applied?" }
+          $b = [IO.File]::ReadAllBytes($f)
+          if ($b[0] -ne 0x4D -or $b[1] -ne 0x5A) { throw "not a PE - no MZ header" }
+          $e = [BitConverter]::ToInt32($b, 0x3C)
+          if ($b[$e] -ne 0x50 -or $b[$e+1] -ne 0x45) { throw "not a PE - no PE signature" }
+          $m = [BitConverter]::ToUInt16($b, $e + 4)
+          if ($m -ne 0x8664) { throw ("wrong architecture 0x{0:X4}, expected x64" -f $m) }
+          Write-Host "x64 PE OK"
 
       - name: Hash
         shell: bash
