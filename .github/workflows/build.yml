@@ -148,20 +148,17 @@ jobs:
           for s in pe.sections:
               s.Name = ''.join(random.choice(alpha) for _ in range(8)).encode().ljust(8, b'\x00')[:8]
           pe.FILE_HEADER.TimeDateStamp = random.randint(0x5A000000, 0x67000000)
-          pe.write(p)
 
-          d = bytearray(open(p, "rb").read())
-          e = pefile.PE(data=bytes(d)).DOS_HEADER.e_lfanew
+          data = bytearray(pe.write())
+          e = pe.DOS_HEADER.e_lfanew
           for i in range(0x80, e):
-              d[i] = 0
-          open(p, "wb").write(bytes(d))
+              data[i] = 0
+          data += os.urandom(random.randint(1024, 4096))
 
-          with open(p, "ab") as f:
-              f.write(os.urandom(random.randint(1024, 4096)))
-
-          pe2 = pefile.PE(p)
+          pe2 = pefile.PE(data=bytes(data))
           pe2.OPTIONAL_HEADER.CheckSum = pe2.generate_checksum()
-          pe2.write(p)
+          with open(p, "wb") as f:
+              f.write(pe2.write())
           EOF
 
       - name: Surgery
@@ -169,6 +166,11 @@ jobs:
         run: |
           python -m pip install --quiet pefile
           python surgery.py c.exe
+          $a = (Get-Item c.exe).Length
+          Write-Host "post-surgery: $a bytes"
+          if ($a -lt 40000) { throw "surgery truncated the file" }
+          $b = [IO.File]::ReadAllBytes("c.exe")
+          if ($b[0] -ne 0x4D) { throw "surgery broke the PE" }
 
       - name: Brand
         shell: pwsh
