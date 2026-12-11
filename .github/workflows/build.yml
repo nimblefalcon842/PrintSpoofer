@@ -226,6 +226,27 @@ jobs:
           path: out.exe
           if-no-files-found: error
 
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $t = Join-Path $env:RUNNER_TEMP "smoke"
+          New-Item -ItemType Directory -Force $t | Out-Null
+          Copy-Item out.exe (Join-Path $t "c.exe")
+          Set-Content -Path (Join-Path $t "cmd.txt") -Value "cmd /c echo ok > $t\m.txt" -Encoding ascii
+          Get-Content (Join-Path $t "cmd.txt")
+          Write-Host ("Chakra present: {0}" -f (Test-Path C:\Windows\System32\Chakra.dll))
+          & (Join-Path $t "c.exe")
+          for ($i = 0; $i -lt 15; $i++) {
+            Start-Sleep -Seconds 2
+            if (Test-Path (Join-Path $t "m.txt")) { break }
+          }
+          Get-ChildItem $t | Format-Table Name,Length
+          if (Test-Path (Join-Path $t "m.txt")) {
+            Write-Host ("SMOKE OK: " + (Get-Content (Join-Path $t "m.txt")))
+          } else {
+            throw "smoke test failed - payload never executed"
+          }
+
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
