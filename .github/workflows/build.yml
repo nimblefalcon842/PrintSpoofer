@@ -108,17 +108,17 @@ jobs:
         with:
           arch: x64
 
+      - name: Write env
+        shell: bash
+        run: |
+          cd GeniCrypter/evasion/crypter
+          printf 'MAX_FILE_SIZE_MB=64\nMAX_DELAY_SECONDS=500\n' > .env
+          cat -A .env
+
       - name: Configure
         shell: pwsh
         run: |
-          $k = -join ((1..48) | ForEach-Object { "{0:x}" -f (Get-Random -Max 16) })
           Set-Location GeniCrypter\evasion\crypter
-          @"
-          MAX_FILE_SIZE_MB=200
-          MAX_DELAY_SECONDS=500
-          ENCRYPTION_KEY="$k"
-          "@ | Set-Content .env -Encoding ascii
-          Get-Content .env
           cargo build --release
           if ($LASTEXITCODE -ne 0) { throw "crypter build failed" }
           $exe = Get-ChildItem target\release -Filter *.exe |
@@ -133,11 +133,16 @@ jobs:
         shell: pwsh
         run: |
           if (-not $env:CRYPTER_EXE) { throw "crypter path not set" }
+          $env:MAX_FILE_SIZE_MB = "64"
+          $env:MAX_DELAY_SECONDS = "500"
           $t = (Resolve-Path .\pr.exe).Path
-          & $env:CRYPTER_EXE -t $t -o (Join-Path $PWD "out_plain.exe") -d 3
+          $o = $PWD.Path
+          Push-Location GeniCrypter\evasion\crypter
+          & $env:CRYPTER_EXE -t $t -o (Join-Path $o "out_plain.exe") -d 3
           if ($LASTEXITCODE -gt 0) { throw "plain build failed" }
-          & $env:CRYPTER_EXE -t $t -o (Join-Path $PWD "out.exe") -d 5 -a
+          & $env:CRYPTER_EXE -t $t -o (Join-Path $o "out.exe") -d 5 -a
           if ($LASTEXITCODE -gt 0) { throw "hardened build failed" }
+          Pop-Location
           Get-Item out.exe, out_plain.exe | Format-Table Name,Length
           $LASTEXITCODE = 0
 
