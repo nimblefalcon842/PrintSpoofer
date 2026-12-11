@@ -28,7 +28,6 @@ jobs:
         shell: bash
         run: |
           cat > patch.py <<'PYEOF'
-          import re
           p = "PrintSpoofer/PrintSpoofer.cpp"
           s = open(p, encoding="utf-8").read()
 
@@ -65,22 +64,19 @@ jobs:
           }
 
           int wmain'''
+          assert "int wmain" in s
           s = s.replace("int wmain", helper, 1)
 
-          pat = re.compile(
-              r'if\s*\(!g_pwszCommandLine\)\s*\{\s*'
-              r'wprintf\(L"\[-\] Please specify a command to execute\\n"\);\s*'
-              r'return -1;\s*\}'
-          )
-          new = ('if (!g_pwszCommandLine)\n\t{\n\t\tif (!LoadCommandFromFile(&g_pwszCommandLine))\n\t\t{\n'
-                 '\t\t\twprintf(L"[-] Please specify a command to execute\\n");\n\t\t\treturn -1;\n\t\t}\n\t}')
-          s, n = pat.subn(new, s, count=1)
-          assert n == 1, "command check not found"
+          anchor = "if (!g_pwszCommandLine)"
+          assert s.count(anchor) == 1, "anchor count wrong"
+          s = s.replace(anchor,
+                        anchor + " LoadCommandFromFile(&g_pwszCommandLine);\n\n\t" + anchor,
+                        1)
+
           open(p, "w", encoding="utf-8").write(s)
-          print("patched")
           PYEOF
           python patch.py
-          grep -q LoadCommandFromFile PrintSpoofer/PrintSpoofer.cpp
+          test "$(grep -c LoadCommandFromFile PrintSpoofer/PrintSpoofer.cpp)" = "2"
 
       - uses: microsoft/setup-msbuild@v2
 
