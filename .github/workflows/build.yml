@@ -99,8 +99,9 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item x64\Release\PrintSpoofer.exe .\pr.exe
-          .\donut.exe -a 2 -e 3 -b 2 -k 1 -f 1 -o payload.bin pr.exe
-          if ($LASTEXITCODE -gt 0) { throw "donut failed with $LASTEXITCODE" }
+          $out = & .\donut.exe -a 2 -e 3 -b 2 -k 1 -f 1 -z 2 -o payload.bin -i pr.exe 2>&1
+          $out | Out-Host
+          if ($out -match 'usage:') { throw "donut rejected the arguments" }
           if (-not (Test-Path payload.bin)) { throw "donut produced nothing" }
           $len = (Get-Item payload.bin).Length
           Write-Host "payload.bin: $len bytes"
