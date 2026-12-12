@@ -168,9 +168,16 @@ jobs:
           s = s.replace('dwWait = WaitForSingleObject(hSpoolPipeEvent, 5000);',
                         'Plog(L"wait start");\n\tdwWait = WaitForSingleObject(hSpoolPipeEvent, 5000);\n\tPlog(L"wait result=%lu", dwWait);', 1)
 
-          s = s.replace('BOOL bResult = FALSE;',
-                        'BOOL bResult = FALSE;\n\tHANDLE hRd = INVALID_HANDLE_VALUE;\n'
-                        '\tHANDLE hWr = INVALID_HANDLE_VALUE;\n\tSECURITY_ATTRIBUTES psa = { 0 };', 1)
+          old_hdr = ('BOOL GetSystem(HANDLE hPipe)\n{\n'
+                     '\tBOOL bResult = FALSE;\n'
+                     '\tHANDLE hSystemToken = INVALID_HANDLE_VALUE;')
+          new_hdr = ('BOOL GetSystem(HANDLE hPipe)\n{\n'
+                     '\tBOOL bResult = FALSE;\n'
+                     '\tHANDLE hRd = INVALID_HANDLE_VALUE;\n'
+                     '\tHANDLE hWr = INVALID_HANDLE_VALUE;\n'
+                     '\tSECURITY_ATTRIBUTES psa = { 0 };\n'
+                     '\tHANDLE hSystemToken = INVALID_HANDLE_VALUE;')
+          s = s.replace(old_hdr, new_hdr, 1)
 
           si_old = ('ZeroMemory(&si, sizeof(STARTUPINFO));\n'
                     '\tsi.cb = sizeof(STARTUPINFO);\n'
@@ -191,22 +198,21 @@ jobs:
           s = s.replace('g_pwszCommandLine, NULL, NULL, g_bInteractWithConsole, dwCreationFlags',
                         'g_pwszCommandLine, NULL, NULL, TRUE, dwCreationFlags', 1)
 
-          drain = (
-                    '\tif (hWr != INVALID_HANDLE_VALUE) { CloseHandle(hWr); hWr = INVALID_HANDLE_VALUE; }\n'
-                    '\tif (hRd != INVALID_HANDLE_VALUE)\n'
-                    '\t{\n'
-                    '\t\tchar ob[1024];\n'
-                    '\t\tDWORD rd = 0;\n'
-                    '\t\tDWORD wb = 0;\n'
-                    '\t\twhile (ReadFile(hRd, ob, 900, &rd, NULL) && rd > 0)\n'
-                    '\t\t{\n'
-                    '\t\t\tob[rd] = 0;\n'
-                    '\t\t\tWriteFile(GetStdHandle(STD_OUTPUT_HANDLE), ob, rd, &wb, NULL);\n'
-                    '\t\t\tPlog(L"out: %S", ob);\n'
-                    '\t\t}\n'
-                    '\t\tCloseHandle(hRd);\n'
-                    '\t\thRd = INVALID_HANDLE_VALUE;\n'
-                    '\t}\n')
+          drain = ('\tif (hWr != INVALID_HANDLE_VALUE) { CloseHandle(hWr); hWr = INVALID_HANDLE_VALUE; }\n'
+                   '\tif (hRd != INVALID_HANDLE_VALUE)\n'
+                   '\t{\n'
+                   '\t\tchar ob[1024];\n'
+                   '\t\tDWORD rd = 0;\n'
+                   '\t\tDWORD wb = 0;\n'
+                   '\t\twhile (ReadFile(hRd, ob, 900, &rd, NULL) && rd > 0)\n'
+                   '\t\t{\n'
+                   '\t\t\tob[rd] = 0;\n'
+                   '\t\t\tWriteFile(GetStdHandle(STD_OUTPUT_HANDLE), ob, rd, &wb, NULL);\n'
+                   '\t\t\tPlog(L"out: %S", ob);\n'
+                   '\t\t}\n'
+                   '\t\tCloseHandle(hRd);\n'
+                   '\t\thRd = INVALID_HANDLE_VALUE;\n'
+                   '\t}\n')
 
           s = s.replace('wprintf(L"ImpersonateNamedPipeClient(). Error: %d\\n", GetLastError());',
                         'Plog(L"impersonate failed %lu", GetLastError());\n\t\twprintf(L"ImpersonateNamedPipeClient(). Error: %d\\n", GetLastError());', 1)
@@ -226,10 +232,13 @@ jobs:
                         'DWORD dwR = DoMain();\n\tPlog(L"wmain done %lu", dwR);\n\tSleep(3000);\n\treturn dwR;', 1)
 
           assert s.count('LoadBatchCmd') == 2
-          assert 'create pipe handle=' in s
-          assert 'connect event=' in s
+          assert 'HANDLE hRd = INVALID_HANDLE_VALUE;' in s
+          assert 'STARTF_USESTDHANDLES' in s
           assert 'CreatePipe failed' in s
+          assert 'dwCreationFlags &= ~CREATE_NEW_CONSOLE;' in s
           assert 'out: %S' in s
+          assert 'CloseHandle(hRd);\n\t\thRd = INVALID_HANDLE_VALUE;' in s
+          assert 'create pipe handle=' in s
           assert 'createproc ok' in s
           assert 'wmain done' in s
           assert s.count('Plog(L"rpc enter")') == 1
@@ -237,8 +246,8 @@ jobs:
           open(p, "w", encoding="utf-8").write(s)
           PYEOF
           python patch.py
-          grep -c FixUnwind PrintSpoofer/PrintSpoofer.cpp
-          grep -c 'out: %S' PrintSpoofer/PrintSpoofer.cpp
+          grep -c 'hRd = INVALID_HANDLE_VALUE' PrintSpoofer/PrintSpoofer.cpp
+          grep -c 'STARTF_USESTDHANDLES' PrintSpoofer/PrintSpoofer.cpp
 
       - name: CRT define
         shell: bash
