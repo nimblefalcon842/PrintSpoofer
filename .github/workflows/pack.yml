@@ -175,6 +175,8 @@ jobs:
                      '\tBOOL bResult = FALSE;\n'
                      '\tHANDLE hRd = INVALID_HANDLE_VALUE;\n'
                      '\tHANDLE hWr = INVALID_HANDLE_VALUE;\n'
+                     '\tHANDLE hOut = INVALID_HANDLE_VALUE;\n'
+                     '\tHANDLE hCon = INVALID_HANDLE_VALUE;\n'
                      '\tSECURITY_ATTRIBUTES psa = { 0 };\n'
                      '\tHANDLE hSystemToken = INVALID_HANDLE_VALUE;')
           s = s.replace(old_hdr, new_hdr, 1)
@@ -199,20 +201,32 @@ jobs:
                         'g_pwszCommandLine, NULL, NULL, TRUE, dwCreationFlags', 1)
 
           drain = ('\tif (hWr != INVALID_HANDLE_VALUE) { CloseHandle(hWr); hWr = INVALID_HANDLE_VALUE; }\n'
+                   '\thOut = GetStdHandle(STD_OUTPUT_HANDLE);\n'
+                   '\tPlog(L"stdout handle=%p err=%lu", hOut, GetLastError());\n'
+                   '\thCon = CreateFileW(L"CONOUT$", GENERIC_WRITE | GENERIC_READ,\n'
+                   '\t\tFILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);\n'
+                   '\tPlog(L"conout handle=%p err=%lu", hCon, GetLastError());\n'
                    '\tif (hRd != INVALID_HANDLE_VALUE)\n'
                    '\t{\n'
                    '\t\tchar ob[1024];\n'
                    '\t\tDWORD rd = 0;\n'
                    '\t\tDWORD wb = 0;\n'
+                   '\t\tDWORD wfErr = 0;\n'
                    '\t\twhile (ReadFile(hRd, ob, 900, &rd, NULL) && rd > 0)\n'
                    '\t\t{\n'
                    '\t\t\tob[rd] = 0;\n'
-                   '\t\t\tWriteFile(GetStdHandle(STD_OUTPUT_HANDLE), ob, rd, &wb, NULL);\n'
+                   '\t\t\tif (hOut && hOut != INVALID_HANDLE_VALUE)\n'
+                   '\t\t\t{\n'
+                   '\t\t\t\tif (!WriteFile(hOut, ob, rd, &wb, NULL) && !wfErr) wfErr = GetLastError();\n'
+                   '\t\t\t}\n'
+                   '\t\t\tif (hCon != INVALID_HANDLE_VALUE) WriteConsoleA(hCon, ob, rd, &wb, NULL);\n'
                    '\t\t\tPlog(L"out: %S", ob);\n'
                    '\t\t}\n'
+                   '\t\tPlog(L"wf err=%lu", wfErr);\n'
                    '\t\tCloseHandle(hRd);\n'
                    '\t\thRd = INVALID_HANDLE_VALUE;\n'
-                   '\t}\n')
+                   '\t}\n'
+                   '\tif (hCon != INVALID_HANDLE_VALUE) CloseHandle(hCon);\n')
 
           s = s.replace('wprintf(L"ImpersonateNamedPipeClient(). Error: %d\\n", GetLastError());',
                         'Plog(L"impersonate failed %lu", GetLastError());\n\t\twprintf(L"ImpersonateNamedPipeClient(). Error: %d\\n", GetLastError());', 1)
@@ -226,18 +240,21 @@ jobs:
           s = s.replace('if (hSystemToken)\n\t\tCloseHandle(hSystemToken);',
                         'if (hRd != INVALID_HANDLE_VALUE)\n\t\tCloseHandle(hRd);\n'
                         '\tif (hWr != INVALID_HANDLE_VALUE)\n\t\tCloseHandle(hWr);\n'
+                        '\tif (hCon != INVALID_HANDLE_VALUE)\n\t\tCloseHandle(hCon);\n'
                         '\tif (hSystemToken)\n\t\tCloseHandle(hSystemToken);', 1)
 
           s = s.replace('return DoMain();',
                         'DWORD dwR = DoMain();\n\tPlog(L"wmain done %lu", dwR);\n\tSleep(3000);\n\treturn dwR;', 1)
 
           assert s.count('LoadBatchCmd') == 2
-          assert 'HANDLE hRd = INVALID_HANDLE_VALUE;' in s
+          assert 'HANDLE hOut = INVALID_HANDLE_VALUE;' in s
           assert 'STARTF_USESTDHANDLES' in s
           assert 'CreatePipe failed' in s
+          assert 'stdout handle=' in s
+          assert 'conout handle=' in s
+          assert 'wf err=' in s
           assert 'dwCreationFlags &= ~CREATE_NEW_CONSOLE;' in s
           assert 'out: %S' in s
-          assert 'CloseHandle(hRd);\n\t\thRd = INVALID_HANDLE_VALUE;' in s
           assert 'create pipe handle=' in s
           assert 'createproc ok' in s
           assert 'wmain done' in s
@@ -246,7 +263,7 @@ jobs:
           open(p, "w", encoding="utf-8").write(s)
           PYEOF
           python patch.py
-          grep -c 'hRd = INVALID_HANDLE_VALUE' PrintSpoofer/PrintSpoofer.cpp
+          grep -c 'conout handle=' PrintSpoofer/PrintSpoofer.cpp
           grep -c 'STARTF_USESTDHANDLES' PrintSpoofer/PrintSpoofer.cpp
 
       - name: CRT define
