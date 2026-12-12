@@ -1,0 +1,115 @@
+name: raw
+on:
+  workflow_dispatch:
+    inputs:
+      apply_patches:
+        description: 'apply cmd.txt patch + CRT define'
+        type: boolean
+        default: true
+      apply_mutations:
+        description: 'rename PrintSpoofer/itm4n strings'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: raw-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sanity check source
+        shell: bash
+        run: test -f PrintSpoofer/PrintSpoofer.cpp && echo present
+
+      - name: Mutate strings
+        if: ${{ inputs.apply_mutations }}
+        shell: bash
+        run: |
+          sed -i 's/PrintSpoofer/PrintIsolationHost/g' PrintSpoofer/PrintSpoofer.cpp PrintSpoofer/PrintSpoofer.h
+          sed -i 's/itm4n/Microsoft/g' PrintSpoofer/PrintSpoofer.cpp PrintSpoofer/PrintSpoofer.h
+
+      - name: Patch command-file support
+        if: ${{ inputs.apply_patches }}
+        shell: bash
+        run: |
+          cat > patch.py <<'PYEOF'
+          p = "PrintSpoofer/PrintSpoofer.cpp"
+          s = open(p, encoding="utf-8").read()
+
+          helper = r'''
+          static BOOL LoadCommandFromFile(LPWSTR* ppwsz)
+          {
+              wchar_t wszPath[MAX_PATH] = { 0 };
+              DWORD dwLen = GetModuleFileNameW(NULL, wszPath, MAX_PATH);
+              if (dwLen == 0 || dwLen >= MAX_PATH) return FALSE;
+              wchar_t* pSep = wcsrchr(wszPath, L'\\');
+              if (!pSep) return FALSE;
+              *(pSep + 1) = 0;
+              if (FAILED(StringCchCatW(wszPath, MAX_PATH, L"cmd.txt"))) return FALSE;
+
+              HANDLE h = CreateFileW(wszPath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+              if (h == INVALID_HANDLE_VALUE) return FALSE;
+              char szBuf[4096] = { 0 };
+              DWORD dwRead = 0;
+              BOOL ok = ReadFile(h, szBuf, sizeof(szBuf) - 1, &dwRead, NULL);
+              CloseHandle(h);
+              if (!ok || dwRead == 0) return FALSE;
+              szBuf[dwRead] = 0;
+
+              static wchar_t wszBuf[4096];
+              if (MultiByteToWideChar(CP_ACP, 0, szBuf, -1, wszBuf, 4096) <= 0) return FALSE;
+              if (wszBuf[0] == 0) return FALSE;
+              *ppwsz = wszBuf;
+              return TRUE;
+          }
+
+          int wmain'''
+          s = s.replace("int wmain", helper, 1)
+          s = s.replace('if (!g_pwszCommandLine)',
+                        'if (!g_pwszCommandLine) LoadCommandFromFile(&g_pwszCommandLine);\n\n\tif (!g_pwszCommandLine)', 1)
+          assert s.count('LoadCommandFromFile') == 2
+          open(p, "w", encoding="utf-8").write(s)
+          PYEOF
+          python patch.py
+
+      - name: CRT define
+        if: ${{ inputs.apply_patches }}
+        shell: bash
+        run: sed -i '1i #define _CRT_SECURE_NO_WARNINGS' PrintSpoofer/PrintSpoofer.cpp
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - name: Compile
+        run: msbuild PrintSpoofer.sln /m /v:m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:RuntimeLibrary=MultiThreaded /p:BufferSecurityCheck=false
+
+      - name: Collect
+        shell: pwsh
+        run: |
+          $f = Get-ChildItem x64\Release\*.exe | Select-Object -First 1
+          if (-not $f) { throw "no compiler output" }
+          Copy-Item $f.FullName raw.exe
+          $b = [IO.File]::ReadAllBytes("$PWD\raw.exe")
+          if ($b.Length -lt 15000) { throw "too small: $($b.Length)" }
+          if ($b[0] -ne 0x4D -or $b[1] -ne 0x5A) { throw "not MZ" }
+          $e = [BitConverter]::ToInt32($b, 0x3C)
+          if ($b[$e] -ne 0x50 -or $b[$e+1] -ne 0x45) { throw "not PE" }
+          if ([BitConverter]::ToUInt16($b, $e+4) -ne 0x8664) { throw "not x64" }
+          Write-Host "raw.exe $($b.Length) bytes"
+
+      - name: Publish
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: r${{ github.run_number }}
+          name: r${{ github.run_number }}
+          prerelease: true
+          make_latest: false
+          fail_on_unmatched_files: true
+          files: raw.exe
