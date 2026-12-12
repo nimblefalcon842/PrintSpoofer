@@ -195,34 +195,33 @@ jobs:
 
       - name: Build crypter
         shell: pwsh
-        env:
-          MAX_FILE_SIZE_MB: '64'
         run: |
-          $c = Get-ChildItem GeniCrypter -Recurse -Filter Cargo.toml |
-               Where-Object { (Get-Content $_.FullName -Raw) -match 'name\s*=\s*"crypter"' } |
-               Select-Object -First 1
-          if (-not $c) { throw "crypter crate not found" }
-          Set-Location $c.DirectoryName
-          Write-Host "crate: $($c.DirectoryName)"
+          Set-Location GeniCrypter\evasion\crypter
           cargo build --release
           if ($LASTEXITCODE -ne 0) { throw "crypter build failed" }
-          if (-not (Test-Path target\release\crypter.exe)) { throw "no crypter binary" }
-          "CRATE_DIR=$($c.DirectoryName)" | Out-File -Append $env:GITHUB_ENV
+          $x = Get-ChildItem target\release\*.exe -ErrorAction SilentlyContinue |
+               Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $x) { throw "no crypter binary produced" }
+          Write-Host "crypter: $($x.FullName)"
 
       - name: Encrypt payload
         shell: pwsh
         env:
-          MAX_FILE_SIZE_MB: '64'
           IN: ${{ github.workspace }}\pr.exe
           OUT: ${{ github.workspace }}\out.exe
         run: |
-          Set-Location $env:CRATE_DIR
-          $exe = (Resolve-Path target\release\crypter.exe).Path
-          & $exe $env:IN $env:OUT
-          if (-not (Test-Path $env:OUT)) {
-            Write-Host "positional failed, trying flags"
-            & $exe -i $env:IN -o $env:OUT
-          }
+          Set-Location GeniCrypter\evasion\crypter
+          $key = ([guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N'))
+          @(
+            "MAX_FILE_SIZE_MB=64"
+            "MAX_DELAY_SECONDS=500"
+            "ENCRYPTION_KEY=`"$key`""
+          ) | Set-Content .env -Encoding ascii
+          Get-Content .env
+          $x = Get-ChildItem target\release\*.exe |
+               Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          & $x.FullName -t $env:IN -o $env:OUT -d 5
+          if ($LASTEXITCODE -ne 0) { throw "crypter failed" }
           if (-not (Test-Path $env:OUT)) { throw "crypter produced nothing" }
 
       - name: Verify artifact
