@@ -152,8 +152,23 @@ jobs:
           s = s.replace('RpcTryExcept', 'Plog(L"rpc enter");\n\tRpcTryExcept', 1)
           s = s.replace('RpcEndExcept', 'RpcEndExcept\n\tPlog(L"rpc exit");', 1)
 
-          s = s.replace('dwWait = WaitForSingleObject(hSpoolPipeEvent, 5000);',
-                        'Plog(L"wait start");\n\tdwWait = WaitForSingleObject(hSpoolPipeEvent, 5000);\n\tPlog(L"wait result=%lu", dwWait);', 1)
+          probe = ('Plog(L"wait start");\n'
+                   '\tdwWait = WaitForSingleObject(hSpoolPipeEvent, 20000);\n'
+                   '\tPlog(L"wait result=%lu", dwWait);\n'
+                   '\tif (dwWait != WAIT_OBJECT_0)\n'
+                   '\t{\n'
+                   '\t\tWCHAR wszCn[MAX_COMPUTERNAME_LENGTH + 1] = { 0 };\n'
+                   '\t\tDWORD nCn = MAX_COMPUTERNAME_LENGTH + 1;\n'
+                   '\t\tif (GetComputerName(wszCn, &nCn))\n'
+                   '\t\t{\n'
+                   '\t\t\tWCHAR wszP[MAX_PATH] = { 0 };\n'
+                   '\t\t\tStringCchPrintf(wszP, MAX_PATH, L"\\\\\\\\%ws/pipe/%ws\\\\pipe\\\\spoolss", wszCn, pwszPipeName);\n'
+                   '\t\t\tHANDLE hp = CreateFileW(wszP, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);\n'
+                   '\t\t\tPlog(L"probe %s handle=%p err=%lu", wszP, hp, GetLastError());\n'
+                   '\t\t\tif (hp != INVALID_HANDLE_VALUE) CloseHandle(hp);\n'
+                   '\t\t}\n'
+                   '\t}\n')
+          s = s.replace('dwWait = WaitForSingleObject(hSpoolPipeEvent, 5000);', probe, 1)
 
           s = s.replace('wprintf(L"ImpersonateNamedPipeClient(). Error: %d\\n", GetLastError());',
                         'Plog(L"impersonate failed %lu", GetLastError());\n\t\twprintf(L"ImpersonateNamedPipeClient(). Error: %d\\n", GetLastError());', 1)
@@ -165,11 +180,12 @@ jobs:
                         'Plog(L"createproc ok");\n\t\twprintf(L"[+] CreateProcessAsUser() OK\\n");', 1)
 
           s = s.replace('return DoMain();',
-                        'DWORD dwR = DoMain();\n\tPlog(L"wmain done %lu", dwR);\n\tSleep(15000);\n\treturn dwR;', 1)
+                        'DWORD dwR = DoMain();\n\tPlog(L"wmain done %lu", dwR);\n\tSleep(20000);\n\treturn dwR;', 1)
 
           assert s.count('LoadBatchCmd') == 2
           assert 'names: target=' in s
           assert 'wait result=' in s
+          assert 'probe %s handle=' in s
           assert 'wmain done' in s
           assert 'impersonate failed' in s
           assert 'createproc ok' in s
@@ -179,7 +195,7 @@ jobs:
           PYEOF
           python patch.py
           grep -c FixUnwind PrintSpoofer/PrintSpoofer.cpp
-          grep -c 'wait result=' PrintSpoofer/PrintSpoofer.cpp
+          grep -c 'probe %s handle=' PrintSpoofer/PrintSpoofer.cpp
 
       - name: CRT define
         shell: bash
