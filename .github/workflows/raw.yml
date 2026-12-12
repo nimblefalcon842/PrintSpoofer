@@ -27,14 +27,18 @@ jobs:
 
       - name: Sanity check source
         shell: bash
-        run: test -f PrintSpoofer/PrintSpoofer.cpp && echo present
+        run: |
+          test -f PrintSpoofer/PrintSpoofer.cpp && echo present
 
       - name: Mutate strings
         if: ${{ inputs.apply_mutations }}
         shell: bash
         run: |
-          sed -i 's/PrintSpoofer/PrintIsolationHost/g' PrintSpoofer/PrintSpoofer.cpp PrintSpoofer/PrintSpoofer.h
-          sed -i 's/itm4n/Microsoft/g' PrintSpoofer/PrintSpoofer.cpp PrintSpoofer/PrintSpoofer.h
+          if [ -f PrintSpoofer/PrintSpoofer.h ]; then
+            mv PrintSpoofer/PrintSpoofer.h PrintSpoofer/PrintIsolationHost.h
+          fi
+          sed -i 's/PrintSpoofer/PrintIsolationHost/g' PrintSpoofer/*.cpp PrintSpoofer/*.h
+          sed -i 's/itm4n/Microsoft/g' PrintSpoofer/*.cpp PrintSpoofer/*.h
 
       - name: Patch command-file support
         if: ${{ inputs.apply_patches }}
@@ -79,11 +83,13 @@ jobs:
           open(p, "w", encoding="utf-8").write(s)
           PYEOF
           python patch.py
+          grep -c LoadCommandFromFile PrintSpoofer/PrintSpoofer.cpp
 
       - name: CRT define
         if: ${{ inputs.apply_patches }}
         shell: bash
-        run: sed -i '1i #define _CRT_SECURE_NO_WARNINGS' PrintSpoofer/PrintSpoofer.cpp
+        run: |
+          sed -i '1i #define _CRT_SECURE_NO_WARNINGS' PrintSpoofer/PrintSpoofer.cpp
 
       - uses: microsoft/setup-msbuild@v2
 
