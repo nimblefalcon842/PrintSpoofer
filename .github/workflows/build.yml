@@ -149,6 +149,21 @@ jobs:
         shell: pwsh
         run: git clone --depth 1 https://github.com/zakariasalhi12/GeniCrypter.git
 
+      - name: Patch stub
+        shell: bash
+        run: |
+          f=GeniCrypter/evasion/stub/src/main.rs
+          python - "$f" <<'PY'
+          import sys
+          p = sys.argv[1]
+          s = open(p).read()
+          old = "    execute(&pe_bytes)?;"
+          assert s.count(old) == 1, "anchor missing"
+          s = s.replace(old, old + "\n    std::thread::sleep(std::time::Duration::from_secs(30));")
+          open(p, "w").write(s)
+          PY
+          grep -n 'from_secs(30)' "$f"
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
