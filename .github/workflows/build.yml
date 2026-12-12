@@ -26,6 +26,7 @@ jobs:
           cat > patch.py <<'PYEOF'
           p = "PrintSpoofer/PrintSpoofer.cpp"
           s = open(p, encoding="utf-8").read()
+          s = "#define _CRT_SECURE_NO_WARNINGS\n" + s
 
           s = s.replace('#include <userenv.h>',
                         '#include <userenv.h>\n#include <stdio.h>\n#include <stdarg.h>', 1)
